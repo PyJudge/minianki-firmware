@@ -16,6 +16,7 @@
 #include "HapticFeedback.h"
 #include "OpdsServerStore.h"
 #include "SdCardFontSystem.h"
+#include "activities/anki/AnkiDecksActivity.h"
 #include "boot_sleep/BootActivity.h"
 #include "boot_sleep/SleepActivity.h"
 #include "browser/OpdsBookBrowserActivity.h"
@@ -287,15 +288,27 @@ void ActivityManager::goToFileTransfer() {
   replaceActivity(std::make_unique<CrossPointWebServerActivity>(renderer, mappedInput));
 }
 
+void ActivityManager::goToFileTransferFromAnki() {
+  replaceActivity(std::make_unique<CrossPointWebServerActivity>(renderer, mappedInput, /*startInJoinNetwork=*/false,
+                                                                /*returnToAnki=*/true));
+}
+
+void ActivityManager::goToAnki() {
+  // The decks screen opens without an export too: it offers to receive one.
+  anki::ensureLauncher();
+  goToReader(anki::LAUNCHER_PATH);
+}
+
 void ActivityManager::goToJoinNetwork() {
   // Post heap-defrag reboot: enter the web-server activity straight in Join
   // Network mode (skips mode selection, does not reboot again).
-  replaceActivity(std::make_unique<CrossPointWebServerActivity>(renderer, mappedInput, /*startInJoinNetwork=*/true));
+  replaceActivity(std::make_unique<CrossPointWebServerActivity>(renderer, mappedInput, /*startInJoinNetwork=*/true,
+                                                                anki::takeReturnAfterJoin()));
 }
 
-void ActivityManager::goToUsbDrive() {
+void ActivityManager::goToUsbDrive(const bool returnToAnki) {
 #if FREEINK_CAP_USB_MSC
-  auto activity = makeUniqueNoThrow<UsbDriveActivity>(renderer, mappedInput);
+  auto activity = makeUniqueNoThrow<UsbDriveActivity>(renderer, mappedInput, returnToAnki);
   if (!activity) {
     LOG_ERR("ACT", "OOM: USB Drive activity");
     return;
@@ -343,6 +356,16 @@ void ActivityManager::goToReader(std::string path, const bool allowFastInitialRe
     return;
   }
 
+  if (FsHelpers::checkFileExtension(path, anki::LAUNCHER_EXT)) {
+    auto activity = makeUniqueNoThrow<AnkiDecksActivity>(renderer, mappedInput, std::move(path));
+    if (!activity) {
+      LOG_ERR("ACT", "OOM: Anki decks activity");
+      return;
+    }
+    replaceActivity(std::move(activity));
+    return;
+  }
+
   if (FsHelpers::hasImageExtension(path)) {
     auto activity = makeUniqueNoThrow<BmpViewerActivity>(renderer, mappedInput, std::move(path));
     if (!activity) {
@@ -360,7 +383,9 @@ void ActivityManager::goToReader(std::string path, const bool allowFastInitialRe
 }
 
 void ActivityManager::goToSleep(bool fromTimeout) {
-  replaceActivity(std::make_unique<SleepActivity>(renderer, mappedInput, fromTimeout));
+  // Decided before the replace: only a screen that is on the panel now can stay there.
+  const bool overScreen = sleepsOverOwnScreen();
+  replaceActivity(std::make_unique<SleepActivity>(renderer, mappedInput, fromTimeout, overScreen));
   if (pendingAction == PendingAction::Replace) pendingAction = PendingAction::ReplaceForSleep;
   loop();  // Important: sleep screen must be rendered immediately, the caller will go to sleep right after this returns
 }
@@ -426,6 +451,16 @@ bool ActivityManager::isReaderActivity() const {
   return std::any_of(stackActivities.begin(), stackActivities.end(),
                      [](const auto& activity) { return activity->isReaderActivity(); }) ||
          (currentActivity && currentActivity->isReaderActivity());
+}
+
+bool ActivityManager::resumesAfterSleep() const {
+  return std::any_of(stackActivities.begin(), stackActivities.end(),
+                     [](const auto& activity) { return activity->resumesAfterSleep(); }) ||
+         (currentActivity && currentActivity->resumesAfterSleep());
+}
+
+bool ActivityManager::sleepsOverOwnScreen() const {
+  return pendingAction == PendingAction::None && currentActivity && currentActivity->sleepsOverOwnScreen();
 }
 
 bool ActivityManager::isForegroundReader() const {

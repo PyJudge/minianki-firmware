@@ -7,6 +7,7 @@
 #include "MappedInputManager.h"
 #include "SdCardFontSystem.h"
 #include "SilentRestart.h"
+#include "anki/AnkiStore.h"
 #include "components/UITheme.h"
 
 namespace fui = freeink::ui;
@@ -19,6 +20,10 @@ void UsbDriveActivity::onEnter() {
     resetUi();
     app.setScreen(&UsbDriveActivity::driveScreen, this);
   }
+
+  // Every way out reboots; write where to come back while the card is still ours
+  // (nothing may touch it between endUsbDrive() and the reboot).
+  if (returnToAnki) anki::returnToDecksAfterRestart();
 
   // Show the safety instructions before giving the raw SD card to the USB host.
   requestUpdateAndWait();
@@ -194,5 +199,9 @@ void UsbDriveActivity::restartToHome() {
   restartRequested = true;
   Storage.endUsbDrive();
   delay(20);
-  restartToHomeAfterStorageHandoff();
+  if (returnToAnki) {
+    restartToReaderAfterStorageHandoff();  // to the decks (onEnter saved the path)
+  } else {
+    restartToHomeAfterStorageHandoff();
+  }
 }

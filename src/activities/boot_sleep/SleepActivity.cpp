@@ -733,6 +733,8 @@ void releaseSdFontCachesForDecode(const GfxRenderer& renderer) {
 void SleepActivity::onEnter() {
   Activity::onEnter();
 
+  if (overScreen) return renderSleepingBand();
+
   const bool renderQuickResume =
       SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::QUICK_RESUME ||
       (fromTimeout &&
@@ -1180,6 +1182,24 @@ void SleepActivity::renderLastScreenSleepScreen() const {
   if (gpio.deviceIsX3()) {
     renderer.displayGrayscaleBase(HalDisplay::FAST_REFRESH);
   } else {
+    renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+  }
+}
+
+// The screen stays as it is; a black band with "Sleeping" covers its header.
+// Like Quick Resume, the frame keeps its night-mode polarity and only the band
+// is repainted, without a flashing clean pass.
+void SleepActivity::renderSleepingBand() const {
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  int top, right, bottom, left;
+  renderer.getOrientedViewableTRBL(&top, &right, &bottom, &left);
+  const int width = renderer.getScreenWidth();
+  const int height = std::min(renderer.getScreenHeight(), top + metrics.topPadding + metrics.headerHeight);
+  renderer.fillRect(0, 0, width, height, true);
+  const int lineHeight = renderer.getLineHeight(UI_12_FONT_ID);
+  renderer.drawCenteredText(UI_12_FONT_ID, top + std::max(0, (height - top - lineHeight) / 2), tr(STR_SLEEPING), false,
+                            EpdFontFamily::BOLD);
+  if (!renderer.displayRetainedGrayscaleOverlay(0, 0, width, height)) {
     renderer.displayBuffer(HalDisplay::FAST_REFRESH);
   }
 }

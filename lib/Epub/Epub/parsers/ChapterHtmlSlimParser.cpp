@@ -1570,6 +1570,9 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
       CssStyle inlineStyle = CssParser::parseInlineStyle(styleAttr);
       cssStyle.applyOver(inlineStyle);
     }
+  } else if (self->embeddedStyle && !styleAttr.empty()) {
+    // No stylesheet (Anki cards): style attributes still apply.
+    cssStyle = CssParser::parseInlineStyle(styleAttr);
   }
 
   // Resolve explicit inheritance after the cascade, before this element changes the active style.
@@ -1823,6 +1826,9 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
               ext = resolvedPath.substr(extPos);
             }
             std::string cachedImagePath = self->imageBasePath + std::to_string(self->imageCounter++) + ext;
+            // Without a book the image is a plain SD-card file (Anki cards): no extraction.
+            const bool fileImage = self->epub == nullptr;
+            if (fileImage) cachedImagePath = resolvedPath;
 
             {
               // Probe the dimensions from the entry's first bytes (early-aborted
@@ -1831,11 +1837,17 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
               // ImageBlock's lazy extractor). This is what keeps first-open of an
               // image-heavy chapter from stalling for seconds per image.
               ImageDimensions dims = {0, 0};
-              ImageDimsProbe headerProbe;
-              self->epub->readItemContentsToStream(resolvedPath, headerProbe, 1024, /*allowEarlyStop=*/true);
-              bool gotDimensions = headerProbe.getDimensions(dims);
+              bool gotDimensions = false;
+              if (fileImage) {
+                ImageToFramebufferDecoder* decoder = ImageDecoderFactory::getDecoder(resolvedPath);
+                gotDimensions = decoder && decoder->getDimensions(resolvedPath, dims);
+              } else {
+                ImageDimsProbe headerProbe;
+                self->epub->readItemContentsToStream(resolvedPath, headerProbe, 1024, /*allowEarlyStop=*/true);
+                gotDimensions = headerProbe.getDimensions(dims);
+              }
 
-              if (!gotDimensions) {
+              if (!gotDimensions && !fileImage) {
                 // Retry with framebuffer scratch when the heap cannot fit the inflate window.
                 GfxRenderer::FrameBufferLoan probeLoan(self->renderer);
                 ImageDimsProbe retryProbe;
@@ -1843,7 +1855,8 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
                 gotDimensions = retryProbe.getDimensions(dims);
               }
 
-              if (!gotDimensions) {
+              // A file image has no book to extract from: an unreadable one is left out.
+              if (!gotDimensions && !fileImage) {
                 // No header within the stream (rare) — fall back to extracting the
                 // whole image and probing the file. That can take seconds, so
                 // surface the indexing popup first (single-shot per parser).
@@ -2040,8 +2053,8 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
                 }
                 self->currentPageNextY += imageMarginTop;
 
-                auto imageBlock =
-                    makeUniqueNoThrow<ImageBlock>(cachedImagePath, resolvedPath, displayWidth, displayHeight);
+                auto imageBlock = makeUniqueNoThrow<ImageBlock>(
+                    cachedImagePath, fileImage ? std::string() : resolvedPath, displayWidth, displayHeight);
                 if (!imageBlock) {
                   LOG_ERR("EHP", "Failed to create ImageBlock");
                   self->layoutOom = true;
@@ -2077,7 +2090,8 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
                 return;
               } else {
                 LOG_ERR("EHP", "Failed to get image dimensions");
-                Storage.remove(cachedImagePath.c_str());
+                // A file image is the source itself, not an extracted copy.
+                if (!fileImage) Storage.remove(cachedImagePath.c_str());
               }
             }
           }  // isFormatSupported

@@ -37,6 +37,9 @@ class CrossPointWebServerActivity final : public Activity {
   // Set when re-entered after the heap-defrag reboot: skip mode selection, go
   // straight to Join Network, and don't reboot again.
   bool startInJoinNetwork = false;
+  bool returnToAnki = false;   // opened from the Anki decks: its own ways out go back there
+  bool leavingToAnki = false;  // set by leave(); the Home key still goes Home
+  void leave();
 
   // Web server - owned by this activity
   std::unique_ptr<CrossPointWebServer> webServer;
@@ -69,8 +72,10 @@ class CrossPointWebServerActivity final : public Activity {
 
  public:
   explicit CrossPointWebServerActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
-                                       bool startInJoinNetwork = false)
-      : Activity("CrossPointWebServer", renderer, mappedInput), startInJoinNetwork(startInJoinNetwork) {}
+                                       bool startInJoinNetwork = false, bool returnToAnki = false)
+      : Activity("CrossPointWebServer", renderer, mappedInput),
+        startInJoinNetwork(startInJoinNetwork),
+        returnToAnki(returnToAnki) {}
   void onEnter() override;
   void onExit() override;
   void loop() override;

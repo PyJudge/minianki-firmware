@@ -247,6 +247,13 @@ void BaseTheme::drawButtonHints(GfxRenderer& renderer, const char* btn1, const c
   renderer.setOrientation(orig_orientation);
 }
 
+int BaseTheme::buttonHintCenterX(const GfxRenderer& renderer, const int index, const char*) const {
+  constexpr int narrowButtonPositions[] = {25, 130, 245, 350};
+  constexpr int wideButtonPositions[] = {38, 154, 268, 384};
+  const int* positions = renderer.getScreenWidth() >= 528 ? wideButtonPositions : narrowButtonPositions;
+  return positions[index & 3] + 106 / 2;
+}
+
 void BaseTheme::drawSideButtonHints(const GfxRenderer& renderer, const char* topBtn, const char* bottomBtn) const {
   if (gpio.hasTouch()) {
     return;

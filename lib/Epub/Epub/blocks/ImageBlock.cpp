@@ -105,6 +105,8 @@ constexpr size_t PXC_MAX_ALLOC_RESERVE = 8 * 1024;
 // Rows can straddle a chunk boundary; they are reassembled into a stack
 // buffer. (screenWidth + 3) / 4 caps at 200 B for an 800px panel.
 constexpr int PXC_MAX_BYTES_PER_ROW = 208;
+// PSRAM left free after ImageBlock::loadPixels() reads an image's pixels.
+constexpr size_t PIXELS_PSRAM_HEADROOM = 256 * 1024;
 
 std::unique_ptr<uint8_t[]> pxcChunks[PXC_MAX_CHUNKS];
 uint64_t pxcSlotHash = 0;
@@ -161,18 +163,17 @@ bool loadPxcSlot(uint64_t cacheHash, HalFile& cacheFile, uint16_t cachedWidth, u
   return true;
 }
 
-void renderRowsFromPxcSlot(GfxRenderer& renderer, int x, int y) {
-  const int bytesPerRow = (pxcSlotWidth + 3) / 4;
-  uint8_t tempRow[PXC_MAX_BYTES_PER_ROW];
-
+// Draws width x height 2-bit pixels; rowAt(row) gives each packed row.
+template <typename RowAt>
+void renderPackedRows(GfxRenderer& renderer, int x, int y, int width, int height, RowAt rowAt) {
   DirectPixelWriter pw;
   pw.init(renderer);
 
-  for (int row = 0; row < pxcSlotHeight; row++) {
-    const uint8_t* rowBuffer = pxcRowPtr((size_t)row * bytesPerRow, bytesPerRow, tempRow);
+  for (int row = 0; row < height; row++) {
+    const uint8_t* rowBuffer = rowAt(row);
     pw.beginRow(y + row);
     int colStart, colEnd;
-    pw.bandColRange(x, pxcSlotWidth, colStart, colEnd);
+    pw.bandColRange(x, width, colStart, colEnd);
     for (int col = colStart; col < colEnd; col++) {
       const int byteIdx = col >> 2;            // col / 4
       const int bitShift = 6 - (col & 3) * 2;  // MSB first within byte
@@ -180,6 +181,13 @@ void renderRowsFromPxcSlot(GfxRenderer& renderer, int x, int y) {
       pw.writePixel(x + col, pixelValue);
     }
   }
+}
+
+void renderRowsFromPxcSlot(GfxRenderer& renderer, int x, int y) {
+  const int bytesPerRow = (pxcSlotWidth + 3) / 4;
+  uint8_t tempRow[PXC_MAX_BYTES_PER_ROW];
+  renderPackedRows(renderer, x, y, pxcSlotWidth, pxcSlotHeight,
+                   [&](int row) { return pxcRowPtr((size_t)row * bytesPerRow, bytesPerRow, tempRow); });
 }
 
 bool renderFromCache(GfxRenderer& renderer, const std::string& cachePath, int x, int y, int expectedWidth,
@@ -302,6 +310,23 @@ void ImageBlock::clearRenderFailures() { failedImageCount = 0; }
 
 void ImageBlock::releaseRenderCache() { releasePxcSlot(); }
 
+bool ImageBlock::loadPixels() {
+  pixels.reset();
+  const auto cachePath = getCachePath(imagePath);
+  HalFile cacheFile;
+  if (!Storage.openFileForRead("IMG", cachePath, cacheFile)) return false;
+  uint16_t cachedWidth, cachedHeight;
+  if (!readValidCacheHeader(cacheFile, width, height, cachedWidth, cachedHeight)) return false;
+  const size_t bytes = (size_t)((cachedWidth + 3) / 4) * cachedHeight;
+  if (bytes == 0 || HalMemory::getPsramHeap().largestBlockBytes < bytes + PIXELS_PSRAM_HEADROOM) return false;
+  HalMemory::PsramBuffer data = HalMemory::allocatePsram(bytes);
+  if (!data || cacheFile.read(data.get(), bytes) != static_cast<int>(bytes)) return false;
+  pixels = std::move(data);
+  pixelsWidth = cachedWidth;
+  pixelsHeight = cachedHeight;
+  return true;
+}
+
 void ImageBlock::renderPlaceholder(GfxRenderer& renderer, const int x, const int y) const {
   renderer.fillRect(x, y, width, height, true);
   if (width > 2 && height > 2) {
@@ -337,6 +362,16 @@ void ImageBlock::render(GfxRenderer& renderer, const int x, const int y) {
   // is orientation-aware and returns true when no strip is active, so the BW
   // pass and non-tiled controllers render the image exactly as before.
   if (!renderer.glyphIntersectsStrip(x, y, x + width - 1, y + height - 1)) {
+    return;
+  }
+
+  // Pixels read ahead into PSRAM (loadPixels): no SD read.
+  if (pixels) {
+    const size_t bytesPerRow = (pixelsWidth + 3) / 4;
+    const uint8_t* data = pixels.get();
+    renderPackedRows(renderer, x, y, pixelsWidth, pixelsHeight,
+                     [&](int row) { return data + (size_t)row * bytesPerRow; });
+    renderer.preserveImagePolarity(x, y, width, height);
     return;
   }
 

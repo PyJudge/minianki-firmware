@@ -60,6 +60,7 @@ class PageImage final : public PageElement {
   PageElementTag getTag() const override { return TAG_PageImage; }
   static std::unique_ptr<PageImage> deserialize(HalFile& file);
   const ImageBlock& getImageBlock() const { return *imageBlock; }
+  ImageBlock& getImageBlock() { return *imageBlock; }
 };
 
 class PageHorizontalRule final : public PageElement {

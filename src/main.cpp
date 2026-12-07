@@ -55,6 +55,7 @@
 #include "activities/Activity.h"
 #include "activities/ActivityManager.h"
 #include "activities/settings/SdFirmwareUpdateActivity.h"
+#include "anki/AnkiStore.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "platform/UsbSerialJtagHandoff.h"
@@ -215,15 +216,19 @@ void silentRestartToJoinNetwork() {
   ESP.restart();
 }
 
-void restartToHomeAfterStorageHandoff() {
+static void restartAfterStorageHandoffTo(const uint32_t target) {
   if (deepSleepInProgress) return;  // sleeping supersedes the storage handoff reboot
-  armSilentReboot(SILENT_REBOOT_TARGET_HOME);
-  LOG_DBG("MAIN", "Restart after storage handoff (target=home)");
+  armSilentReboot(target);
+  LOG_DBG("MAIN", "Restart after storage handoff (target=%u)", static_cast<unsigned>(target));
   GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
   delay(50);
   handoffUsbOtgToSerialJtag();
   ESP.restart();
 }
+
+void restartToHomeAfterStorageHandoff() { restartAfterStorageHandoffTo(SILENT_REBOOT_TARGET_HOME); }
+
+void restartToReaderAfterStorageHandoff() { restartAfterStorageHandoffTo(SILENT_REBOOT_TARGET_READER); }
 
 void toggleFrontlight() {
   if (!Frontlight.present()) return;
@@ -487,12 +492,16 @@ static void deliverSleepPluginEvents(const bool allowNetwork) {
     vars[varCount++] = {"end_percent", endPercent};
   }
   pluginevents::emit(pluginevents::Event::SleepEnter, vars, varCount);
+  // A screen kept on the panel through sleep only gets the sleep band on top:
+  // a popup drawn here would stay under it for the whole sleep.
+  const bool quiet = activityManager.sleepsOverOwnScreen();
+  GfxRenderer* const toastRenderer = quiet ? nullptr : &renderer;
   if (!allowNetwork) {
     LOG_INF("SLP", "Sleep events not delivered: network not allowed");
     return;
   }
   if (WiFi.status() == WL_CONNECTED) {
-    pluginevents::drain(&renderer);
+    pluginevents::drain(toastRenderer);
     return;
   }
   // Any connect-flagged queued event justifies the join, not only
@@ -502,7 +511,7 @@ static void deliverSleepPluginEvents(const bool allowNetwork) {
     LOG_INF("SLP", "Sleep events not delivered: no queued event asks for a connection");
     return;
   }
-  if (joinWifiForSleep(true)) pluginevents::drain(&renderer);
+  if (joinWifiForSleep(!quiet)) pluginevents::drain(toastRenderer);
 }
 
 // Sync On Sleep: syncs the book the reader was showing. Runs after the sleep
@@ -577,7 +586,7 @@ static bool holdSleepWhileUsbPowered() {
 // Enter deep sleep mode
 void enterDeepSleep(bool fromTimeout = false) {
   HalPowerManager::Lock powerLock;  // Ensure we are at normal CPU frequency for sleep preparation
-  APP_STATE.lastSleepFromReader = activityManager.isReaderActivity();
+  APP_STATE.lastSleepFromReader = activityManager.resumesAfterSleep();
 
   // Light off first: plugin delivery and Sync On Sleep below can hold the device
   // awake for a long time. SETTINGS.frontlightOn keeps the preference for wake.
@@ -930,6 +939,10 @@ void setup() {
   } else if (rebootedFromPanic) {
     // If we rebooted from a panic, go to crash report screen to show the panic info
     activityManager.goToCrashReport();
+  } else if (resume == BootResume::Silent && snapshotTarget == SILENT_REBOOT_TARGET_READER &&
+             APP_STATE.openEpubPath == anki::LAUNCHER_PATH) {
+    // Back from File Transfer / USB drive opened in Anki; the computer may have removed the launcher.
+    activityManager.goToAnki();
   } else if (resume == BootResume::Silent && snapshotTarget == SILENT_REBOOT_TARGET_READER &&
              !APP_STATE.openEpubPath.empty()) {
     activityManager.goToReader(APP_STATE.openEpubPath);

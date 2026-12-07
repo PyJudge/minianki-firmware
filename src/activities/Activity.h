@@ -49,6 +49,12 @@ class Activity {
   // transitions so no filesystem code races a raw SD-card owner.
   virtual bool requiresExclusiveStorageLoop() const { return false; }
   virtual bool isReaderActivity() const { return false; }
+  // Waking from sleep reopens APP_STATE.openEpubPath when the device slept on
+  // such a screen (readers, and the Anki study screens).
+  virtual bool resumesAfterSleep() const { return isReaderActivity(); }
+  // Sleep leaves this screen on the panel with a "Sleeping" band over its
+  // header, whatever sleep screen is set (the Anki study screens).
+  virtual bool sleepsOverOwnScreen() const { return false; }
   virtual bool acceptsRemoteInput() const { return false; }
   // Returns true when the activity schedules its own forced refresh.
   virtual bool handleForcedRefresh() { return false; }

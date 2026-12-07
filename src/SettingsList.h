@@ -20,6 +20,7 @@
 #include "ReaderFontSizes.h"
 #include "ReaderLineSpacing.h"
 #include "activities/settings/SettingsActivity.h"
+#include "anki/AnkiFont.h"
 #include "components/UITheme.h"
 #include "util/DictionaryRegistry.h"
 #include "util/SlideSwitch.h"
@@ -30,12 +31,18 @@ inline SettingInfo buildFontFamilySetting(const SdCardFontRegistry* registry) {
   // The render code checks enumStringValues first, then enumValues, so with SD
   // fonts present every option (built-in first) is listed as a string.
   std::vector<std::string> allStringValues;
+  // Registry index of each listed SD family. The Anki card font holds only the
+  // characters of the exported cards, so it is not offered for books.
+  std::vector<uint16_t> listed;
   if (registry && registry->getFamilyCount() > 0) {
     const auto& families = registry->getFamilies();
     allStringValues.reserve(CrossPointSettings::BUILTIN_FONT_COUNT + families.size());
     allStringValues.push_back(I18N.get(StrId::STR_NOTO_SANS));
-    std::transform(families.begin(), families.end(), std::back_inserter(allStringValues),
-                   [](const SdCardFontFamilyInfo& f) { return f.name; });
+    for (size_t i = 0; i < families.size(); i++) {
+      if (anki::isCardFontFamily(families[i].name)) continue;
+      listed.push_back(static_cast<uint16_t>(i));
+      allStringValues.push_back(families[i].name);
+    }
   }
 
   SettingInfo s;
@@ -49,12 +56,12 @@ inline SettingInfo buildFontFamilySetting(const SdCardFontRegistry* registry) {
 
   // The lambdas read the registry instead of copying the names: it is only
   // rescanned while no list built from it is in use, so the indexes match.
-  s.valueGetter = [registry]() -> uint8_t {
+  s.valueGetter = [registry, listed]() -> uint8_t {
     // If an SD card font is selected, find its index
     if (registry && SETTINGS.sdFontFamilyName[0] != '\0') {
       const auto& families = registry->getFamilies();
-      for (size_t i = 0; i < families.size(); i++) {
-        if (families[i].name == SETTINGS.sdFontFamilyName) {
+      for (size_t i = 0; i < listed.size(); i++) {
+        if (listed[i] < families.size() && families[listed[i]].name == SETTINGS.sdFontFamilyName) {
           return static_cast<uint8_t>(CrossPointSettings::BUILTIN_FONT_COUNT + i);
         }
       }
@@ -63,14 +70,15 @@ inline SettingInfo buildFontFamilySetting(const SdCardFontRegistry* registry) {
     return SETTINGS.fontFamily < CrossPointSettings::BUILTIN_FONT_COUNT ? SETTINGS.fontFamily : 0;
   };
 
-  s.valueSetter = [registry](uint8_t v) {
+  s.valueSetter = [registry, listed](uint8_t v) {
     if (v < CrossPointSettings::BUILTIN_FONT_COUNT) {
       SETTINGS.fontFamily = v;
       SETTINGS.sdFontFamilyName[0] = '\0';
     } else if (registry) {
-      const size_t sdIdx = v - CrossPointSettings::BUILTIN_FONT_COUNT;
+      const size_t pos = v - CrossPointSettings::BUILTIN_FONT_COUNT;
       const auto& families = registry->getFamilies();
-      if (sdIdx < families.size()) {
+      if (pos < listed.size() && listed[pos] < families.size()) {
+        const size_t sdIdx = listed[pos];
         strncpy(SETTINGS.sdFontFamilyName, families[sdIdx].name.c_str(), sizeof(SETTINGS.sdFontFamilyName) - 1);
         SETTINGS.sdFontFamilyName[sizeof(SETTINGS.sdFontFamilyName) - 1] = '\0';
       }

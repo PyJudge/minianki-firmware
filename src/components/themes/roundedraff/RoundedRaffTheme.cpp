@@ -196,6 +196,18 @@ void RoundedRaffTheme::drawTextField(const GfxRenderer& renderer, Rect rect, con
   renderer.drawLine(lineStart, lineY, lineStart + lineW - 1, lineY, thickness, true);
 }
 
+int RoundedRaffTheme::buttonHintCenterX(const GfxRenderer& renderer, const int index, const char* label) const {
+  // Same layout as drawButtonHints(): two groups, labels at the inner edges.
+  constexpr int sidePadding = 20;
+  constexpr int groupGap = 10;
+  constexpr int innerEdgePadding = 16;
+  const int groupWidth = (renderer.getScreenWidth() - sidePadding * 2 - groupGap) / 2;
+  const int groupX = (index & 2) ? sidePadding + groupWidth + groupGap : sidePadding;
+  const int w = label ? renderer.getTextWidth(kGuideFontId, label, EpdFontFamily::REGULAR) : 0;
+  const int x = (index & 1) ? groupX + groupWidth - innerEdgePadding - w : groupX + innerEdgePadding;
+  return x + w / 2;
+}
+
 void RoundedRaffTheme::drawButtonHints(GfxRenderer& renderer, const char* btn1, const char* btn2, const char* btn3,
                                        const char* btn4) const {
   if (gpio.hasTouch()) {

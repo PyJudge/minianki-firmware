@@ -36,6 +36,7 @@
 #include "TextSettingsActivity.h"
 #include "activities/network/WifiSelectionActivity.h"
 #include "activities/util/IntervalSelectionActivity.h"
+#include "anki/AnkiFont.h"
 #include "components/UITheme.h"
 #include "components/UIThemeTokens.h"
 #include "components/UiAppHelpers.h"
@@ -503,7 +504,7 @@ void SettingsActivity::toggleSelectedSetting() {
         options.emplace_back(tr(STR_DEFAULT_VALUE));
         int current = 0;
         for (const auto& fam : families) {
-          if (!SdCardFontSystem::supportsUiFont(fam)) continue;
+          if (!SdCardFontSystem::supportsUiFont(fam) || anki::isCardFontFamily(fam.name)) continue;
           if (fam.name == sdFontSystem.activeUiFontName()) current = static_cast<int>(options.size());
           options.push_back(fam.name);
         }

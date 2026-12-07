@@ -18,7 +18,7 @@
 class Activity;    // forward declaration
 class RenderLock;  // forward declaration
 
-enum class HomeMenuItem { NONE, FILE_BROWSER, LIBRARY, PLUGINS, OPDS_BROWSER, FILE_TRANSFER, SETTINGS_MENU };
+enum class HomeMenuItem { NONE, FILE_BROWSER, LIBRARY, PLUGINS, OPDS_BROWSER, FILE_TRANSFER, SETTINGS_MENU, ANKI };
 
 /**
  * ActivityManager
@@ -85,8 +85,11 @@ class ActivityManager {
 
   // goTo... functions are convenient wrapper for replaceActivity()
   void goToFileTransfer();
+  // File Transfer opened from the Anki decks: leaving it (Wi-Fi or USB drive) reopens the decks.
+  void goToFileTransferFromAnki();
+  void goToAnki();
   void goToJoinNetwork();  // File Transfer straight into Join Network (post heap-defrag reboot)
-  void goToUsbDrive();
+  void goToUsbDrive(bool returnToAnki = false);
   // openSection jumps straight into one group (End = the section list).
   void goToSettings(SettingsSection openSection = SettingsSection::End);
   void goToFileBrowser(std::string path = {});
@@ -110,6 +113,9 @@ class ActivityManager {
   bool preventAutoSleep() const;
   bool requiresExclusiveStorageLoop() const;
   bool isReaderActivity() const;
+  bool resumesAfterSleep() const;
+  // The foreground screen stays on the panel through sleep (see Activity::sleepsOverOwnScreen).
+  bool sleepsOverOwnScreen() const;
   // Bluetooth page turner (lib/BlePageTurner): the book in front, whether it has painted a page, and
   // a page or chapter turn from a remote. False when no book in front took the turn.
   bool isForegroundReader() const;

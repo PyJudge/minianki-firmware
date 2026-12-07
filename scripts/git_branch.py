@@ -1,8 +1,10 @@
 """
-PlatformIO pre-build script: inject git branch and short SHA into
-CROSSPOINT_VERSION for development environments.
+PlatformIO pre-build script: inject the git branch (or, in the miniAnki
+tree, its release number) and short SHA into CROSSPOINT_VERSION for
+development environments.
 
 Results in a version string like:  1.1.0-dev-feat-kosync-xpath-05c6cf8
+(in the miniAnki tree: 2.1.0-minianki1.0.0-05c6cf8, see get_minianki_version)
 Release environments are unaffected; they set CROSSPOINT_VERSION in the ini.
 """
 
@@ -76,6 +78,21 @@ def get_base_version(project_dir):
     return config.get('crosspoint', 'version')
 
 
+def get_minianki_version(project_dir):
+    """miniAnki's own release number (../VERSION; bump the add-on's
+    manifest.json human_version with it). None outside the miniAnki tree."""
+    path = os.path.join(project_dir, '..', 'VERSION')
+    try:
+        with open(path, encoding='utf-8') as f:
+            value = f.read().strip()
+    except OSError:
+        return None
+    if not value or any(c in value for c in '"\\ '):
+        warn(f'Unusable version in {path}: {value!r}')
+        return None
+    return value
+
+
 def inject_version(env):
     # Only applies to development environments; release envs set the
     # version via build_flags in platformio.ini and are unaffected.
@@ -88,7 +105,14 @@ def inject_version(env):
     base_version = get_base_version(project_dir)
     branch = get_git_branch(project_dir)
     short_sha = get_git_short_sha(project_dir)
-    version_string = f'{base_version}-dev-{branch}-{short_sha}'
+    project_version = get_minianki_version(project_dir)
+    # miniAnki: CrossPoint base, then miniAnki's own release, then the commit
+    # (2.1.0-minianki1.0.0-29753ca). The leading x.y.z keeps OTA comparison working;
+    # no "-rc": OtaUpdater would then offer upstream's equal version as newer.
+    if project_version:
+        version_string = f'{base_version}-minianki{project_version}-{short_sha}'
+    else:
+        version_string = f'{base_version}-dev-{branch}-{short_sha}'
 
     def add_version(build_env, node):
         # Only these translation units depend on Git metadata. Keep library and

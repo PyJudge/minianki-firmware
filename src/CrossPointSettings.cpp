@@ -97,10 +97,11 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
   // Font family and size — both use dynamic getter/setters in SettingsList (the
   // option lists depend on the SD font registry), so the generic loop skips them.
   doc["fontFamily"] = STORED_NOTOSANS;
-  doc["fontSize"] = fontPointSize;
+  const char* savedFamily = persistedFontFamilyOverride ? persistedFontFamilyOverride : sdFontFamilyName;
+  doc["fontSize"] = persistedFontFamilyOverride ? persistedFontPointSizeOverride : fontPointSize;
   // SD card font family name — not in SettingsList, save manually
-  if (sdFontFamilyName[0] != '\0') {
-    doc["sdFontFamilyName"] = sdFontFamilyName;
+  if (savedFamily[0] != '\0') {
+    doc["sdFontFamilyName"] = savedFamily;
   }
   if (uiFontFamilyName[0] != '\0') {
     doc["uiFontFamilyName"] = uiFontFamilyName;

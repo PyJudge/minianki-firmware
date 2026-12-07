@@ -19,8 +19,8 @@ namespace {
 constexpr const char* TMP_HTML_PATH = "/.crosspoint/dicthtml.tmp";
 
 // Entry includes the parser's measured ~21 KB working set in addition to layout headroom.
-constexpr size_t MIN_STYLED_FREE_HEAP = 64 * 1024;
-constexpr size_t MIN_STYLED_MAX_ALLOC = 40 * 1024;
+constexpr size_t MIN_STYLED_FREE_HEAP = CARD_LAYOUT_MIN_FREE_HEAP;
+constexpr size_t MIN_STYLED_MAX_ALLOC = CARD_LAYOUT_MIN_MAX_ALLOC;
 
 // Checked per completed page: allow ~8 KB for the next page before its 16 KB
 // SD-font scratch request, with additional room for paragraph layout and mappings.
@@ -191,8 +191,38 @@ bool writeNormalizedXhtml(const std::string& html, HalFile& file) {
 
 }  // namespace
 
+namespace {
+bool buildHtmlPages(GfxRenderer& renderer, const std::string& definition, uint16_t viewportWidth,
+                    uint16_t viewportHeight, int fontId, const char* imageDir,
+                    std::vector<std::unique_ptr<Page>>& pagesOut, CardPageWindow* window = nullptr);
+}  // namespace
+
 bool buildDictionaryHtmlPages(GfxRenderer& renderer, const std::string& definition, const uint16_t viewportWidth,
                               const uint16_t viewportHeight, std::vector<std::unique_ptr<Page>>& pagesOut) {
+  return buildHtmlPages(renderer, definition, viewportWidth, viewportHeight, SETTINGS.getReaderFontId(), nullptr,
+                        pagesOut);
+}
+
+bool buildCardHtmlPages(GfxRenderer& renderer, const std::string& html, const uint16_t viewportWidth,
+                        const uint16_t viewportHeight, const int fontId, const char* imageDir,
+                        std::vector<std::unique_ptr<Page>>& pagesOut) {
+  return buildHtmlPages(renderer, html, viewportWidth, viewportHeight, fontId, imageDir, pagesOut);
+}
+
+bool buildCardHtmlWindow(GfxRenderer& renderer, const std::string& html, const uint16_t viewportWidth,
+                         const uint16_t viewportHeight, const int fontId, const char* imageDir, CardPageWindow& window,
+                         std::vector<std::unique_ptr<Page>>& pagesOut) {
+  window.more = false;
+  window.firstKept = window.first;
+  return window.count > 0 &&
+         buildHtmlPages(renderer, html, viewportWidth, viewportHeight, fontId, imageDir, pagesOut, &window);
+}
+
+namespace {
+bool buildHtmlPages(GfxRenderer& renderer, const std::string& definition, const uint16_t viewportWidth,
+                    const uint16_t viewportHeight, const int fontId, const char* imageDir,
+                    std::vector<std::unique_ptr<Page>>& pagesOut, CardPageWindow* window) {
+  const bool card = imageDir != nullptr;
   if (ESP.getFreeHeap() < MIN_STYLED_FREE_HEAP || ESP.getMaxAllocHeap() < MIN_STYLED_MAX_ALLOC) {
     LOG_ERR("DHTML", "Low heap for styled definition (%u free, %u max block)", ESP.getFreeHeap(),
             ESP.getMaxAllocHeap());
@@ -213,24 +243,45 @@ bool buildDictionaryHtmlPages(GfxRenderer& renderer, const std::string& definiti
 
   pagesOut.clear();
   // One fixed allocation (256 bytes on C3); pages must outlive the parser.
-  pagesOut.reserve(MAX_STYLED_PAGES);
+  pagesOut.reserve(window ? std::min<size_t>(window->count, MAX_STYLED_PAGES) : MAX_STYLED_PAGES);
 
   bool ok = false;
   const char* limitReason = nullptr;
   size_t retainedElements = 0;
+  uint32_t pagesSeen = 0;   // pages the parser completed, kept or not
+  bool windowFull = false;  // stopped on purpose: the window is laid out
   {
     const std::string tmpPath = TMP_HTML_PATH;  // the parser stores a reference
     // Heap-allocated as Section does — the parser object is far too large for
-    // a stack local. Null epub is safe: imageRendering=2 suppresses <img>
-    // handling, the only path that dereferences it.
+    // a stack local. Null epub is safe: <img> is either suppressed
+    // (imageRendering=2) or read as a plain file under imageDir.
     std::unique_ptr<ChapterHtmlSlimParser> parser;
     parser = makeUniqueNoThrow<ChapterHtmlSlimParser>(
-        nullptr, tmpPath, renderer, SETTINGS.getReaderFontId(), SETTINGS.getReaderLineCompression(),
-        SETTINGS.extraParagraphSpacing, SETTINGS.paragraphAlignment, viewportWidth, viewportHeight,
-        SETTINGS.hyphenationEnabled, SETTINGS.focusReadingEnabled,
-        [&pagesOut, &parser, &retainedElements, &limitReason](std::unique_ptr<Page> page, uint16_t, uint16_t,
-                                                              uint32_t) {
-          if (limitReason) return;
+        nullptr, tmpPath, renderer, fontId, SETTINGS.getReaderLineCompression(),
+        // Cards follow their own CSS (alignment) and are not book prose
+        // (no hyphenation or focus-reading bold).
+        card ? false : SETTINGS.extraParagraphSpacing,
+        card ? static_cast<uint8_t>(CssTextAlign::None) : SETTINGS.paragraphAlignment, viewportWidth, viewportHeight,
+        card ? false : SETTINGS.hyphenationEnabled, card ? false : SETTINGS.focusReadingEnabled,
+        [&pagesOut, &parser, &retainedElements, &limitReason, &pagesSeen, &windowFull, window](
+            std::unique_ptr<Page> page, uint16_t, uint16_t, uint32_t) {
+          if (limitReason || windowFull) return;
+          const uint32_t index = pagesSeen++;
+          if (window) {
+            // A window keeps only its pages: the others are freed as they come.
+            if (window->last) {
+              pagesOut.clear();
+              retainedElements = 0;
+              window->firstKept = static_cast<uint16_t>(std::min<uint32_t>(index, UINT16_MAX));
+            } else if (index < window->first) {
+              return;
+            } else if (pagesOut.size() >= window->count) {
+              window->more = true;  // a page follows the window: no need to lay it out
+              windowFull = true;
+              parser->requestStop();
+              return;
+            }
+          }
           const size_t pageElements = page->elements.size();
           // Name the limit that fired. The three causes mean different things --
           // the count caps say the definition is genuinely too big to hold,
@@ -254,16 +305,18 @@ bool buildDictionaryHtmlPages(GfxRenderer& renderer, const std::string& definiti
           retainedElements += pageElements;
           pagesOut.push_back(std::move(page));
         },
-        /*embeddedStyle=*/false, /*contentBase=*/"", /*imageBasePath=*/"", /*imageRendering=*/2);
+        /*embeddedStyle=*/imageDir != nullptr, /*contentBase=*/imageDir ? imageDir : "", /*imageBasePath=*/"",
+        /*imageRendering=*/imageDir ? 0 : 2);
     if (!parser) {
       LOG_ERR("DHTML", "OOM: ChapterHtmlSlimParser");
     } else {
       parser->setTextSpacing(SETTINGS.getCharacterSpacing(), SETTINGS.wordSpacing);
-      parser->setParagraphIndentSpaces(SETTINGS.paragraphIndentSpaces);
+      parser->setParagraphIndentSpaces(card ? 0 : SETTINGS.paragraphIndentSpaces);
       ok = parser->parseAndBuildPages();  // closes the file on both outcomes
     }
   }
   Storage.remove(TMP_HTML_PATH);
+  if (windowFull && !limitReason) ok = true;
 
   if (limitReason) {
     LOG_ERR("DHTML", "Styled definition exceeded page heap budget");
@@ -279,3 +332,4 @@ bool buildDictionaryHtmlPages(GfxRenderer& renderer, const std::string& definiti
   }
   return true;
 }
+}  // namespace

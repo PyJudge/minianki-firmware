@@ -7,8 +7,8 @@
 
 class UsbDriveActivity final : public Activity, private UiAppHost {
  public:
-  UsbDriveActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
-      : Activity("UsbDrive", renderer, mappedInput), UiAppHost(renderer) {}
+  UsbDriveActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, bool returnToAnki = false)
+      : Activity("UsbDrive", renderer, mappedInput), UiAppHost(renderer), returnToAnki(returnToAnki) {}
 
   void onEnter() override;
   void onExit() override;
@@ -33,6 +33,7 @@ class UsbDriveActivity final : public Activity, private UiAppHost {
   bool preparing = true;
   bool startFailed = false;
   bool restartRequested = false;
+  bool returnToAnki = false;  // opened from the Anki decks: the restart reopens them
   bool forcedDisconnectRequested = false;
   bool hostSuspendPending = false;
   unsigned long hostWaitStartedAt = 0;

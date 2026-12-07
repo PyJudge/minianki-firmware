@@ -19,3 +19,5 @@ void silentRestartToJoinNetwork();
 // Reboots immediately after an activity releases exclusive raw storage. The
 // RTC target ensures setup() lands on Home instead of resuming a reader.
 void restartToHomeAfterStorageHandoff();
+// As above, but setup() opens APP_STATE.openEpubPath (the Anki decks after a transfer started there).
+void restartToReaderAfterStorageHandoff();

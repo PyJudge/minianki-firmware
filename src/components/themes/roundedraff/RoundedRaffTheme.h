@@ -104,4 +104,5 @@ class RoundedRaffTheme : public BaseTheme {
                      int contentStartX = 0, int contentWidth = 0) const override;
   void drawButtonHints(GfxRenderer& renderer, const char* btn1, const char* btn2, const char* btn3,
                        const char* btn4) const override;
+  int buttonHintCenterX(const GfxRenderer& renderer, int index, const char* label) const override;
 };

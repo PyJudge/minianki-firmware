@@ -1,4 +1,5 @@
 #pragma once
+#include <HalMemory.h>
 #include <HalStorage.h>
 
 #include <memory>
@@ -26,6 +27,13 @@ class ImageBlock final : public Block {
   // render completes so nothing stays resident between pages.
   static void releaseRenderCache();
 
+  // Reads this image's pixels (its .pxc cache) into PSRAM for a caller that keeps
+  // the page laid out (the Anki screen): render() then draws them without the SD
+  // card. They are freed with the block. False when the image has no valid cache
+  // yet or PSRAM is short.
+  bool loadPixels();
+  bool hasPixels() const { return pixels != nullptr; }
+
   // Lazy extraction hook: the section build only header-probes images for their
   // dimensions; the file at imagePath is extracted out of the book on first
   // render, via this callback (function pointer + context, not std::function —
@@ -46,6 +54,9 @@ class ImageBlock final : public Block {
   std::string srcPath;  // book-internal source href; empty once known-extracted
   int16_t width;
   int16_t height;
+  HalMemory::PsramBuffer pixels;  // see loadPixels()
+  uint16_t pixelsWidth = 0;
+  uint16_t pixelsHeight = 0;
 
   static void* extractCtx;
   static ExtractFn extractFn;
